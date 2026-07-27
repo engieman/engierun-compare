@@ -1,0 +1,428 @@
+from treys import Card, Evaluator, Deck
+import random
+
+STARTING_CHIPS = 1000
+SMALL_BLIND = 10
+BIG_BLIND = 20
+
+
+class Player:
+    def __init__(self, name, chips, is_human=False):
+        self.name = name
+        self.chips = chips
+        self.cards = []
+        self.folded = False
+        self.is_human = is_human
+        self.bet = 0
+        self.total_contributed = 0  # Track total chips committed across the whole hand
+
+    def reset(self):
+        self.cards = []
+        self.folded = False
+        self.bet = 0
+        self.total_contributed = 0
+
+
+def show_cards(cards):
+    return " ".join(Card.int_to_pretty_str(card) for card in cards)
+
+
+def betting_round(ordered_players, starting_max_bet, board=None):
+    current_max_bet = starting_max_bet
+    evaluator = Evaluator()
+    
+    street_raises = {p.name: 0 for p in ordered_players}
+    has_acted = {p.name: False for p in ordered_players}
+
+    while True:
+        settled = True
+        for p in ordered_players:
+            if p.folded or p.chips == 0:
+                continue
+            if not has_acted[p.name] or p.bet < current_max_bet:
+                settled = False
+                break
+
+        active_in_hand = [p for p in ordered_players if not p.folded]
+        if len(active_in_hand) <= 1 or settled:
+            break
+
+        for player in ordered_players:
+            if player.folded or player.chips <= 0:
+                continue
+
+            if has_acted[player.name] and player.bet == current_max_bet:
+                continue
+
+            if len([p for p in ordered_players if not p.folded]) <= 1:
+                break
+
+            has_acted[player.name] = True
+            to_call = current_max_bet - player.bet
+
+            # ---------------- HUMAN ACTION ----------------
+            if player.is_human:
+                print(f"\n--- {player.name.upper()}'S TURN ---")
+                print(f"Your chips: {player.chips} | Total bet this round: {player.bet}")
+                print(f"Current max bet to match: {current_max_bet}")
+
+                options = ["(f)old"]
+                if to_call == 0:
+                    options.append("(c)heck")
+                else:
+                    options.append(f"(c)all {min(to_call, player.chips)}")
+                
+                if player.chips > to_call:
+                    options.append("(r)aise")
+                options.append("(a)ll-in")
+
+                print("Options: " + ", ".join(options))
+                action = input("> ").lower()
+
+                if action == "f":
+                    player.folded = True
+                    print("You fold.")
+                elif action == "c":
+                    amount = min(to_call, player.chips)
+                    player.chips -= amount
+                    player.bet += amount
+                    print("You check." if to_call == 0 else f"You call {amount}.")
+                elif action == "r":
+                    try:
+                        raise_amt = int(input(f"Raise by how much over current max bet ({current_max_bet})?: "))
+                    except ValueError:
+                        raise_amt = BIG_BLIND
+
+                    total_new_bet = current_max_bet + max(raise_amt, BIG_BLIND)
+                    chips_needed = total_new_bet - player.bet
+
+                    if chips_needed >= player.chips:
+                        player.bet += player.chips
+                        player.chips = 0
+                        print(f"Not enough chips for full raise. You go ALL-IN for {player.bet}!")
+                    else:
+                        player.chips -= chips_needed
+                        player.bet = total_new_bet
+                        print(f"You raise to {player.bet}.")
+                    
+                    if player.bet > current_max_bet:
+                        current_max_bet = player.bet
+
+                elif action == "a":
+                    player.bet += player.chips
+                    print(f"You go ALL-IN for {player.bet}!")
+                    player.chips = 0
+                    if player.bet > current_max_bet:
+                        current_max_bet = player.bet
+
+            # ---------------- AGGRESSIVE AI ACTION ----------------
+            else:
+                if not board or len(board) < 3:
+                    r1 = Card.get_rank_int(player.cards[0])
+                    r2 = Card.get_rank_int(player.cards[1])
+                    if r1 == r2:
+                        hand_strength = 0.55 + (r1 / 12.0) * 0.35
+                    else:
+                        suited = 0.08 if Card.get_suit_int(player.cards[0]) == Card.get_suit_int(player.cards[1]) else 0
+                        high_card_factor = (max(r1, r2) / 12.0) * 0.4
+                        low_card_factor = (min(r1, r2) / 12.0) * 0.15
+                        hand_strength = 0.15 + high_card_factor + low_card_factor + suited
+                else:
+                    score = evaluator.evaluate(board, player.cards)
+                    rank_class = evaluator.get_rank_class(score)
+                    
+                    if rank_class == 9:    # High card
+                        hand_strength = 0.05 + ((7462 - score) / (7462 - 6185)) * 0.20
+                    elif rank_class == 8:  # One Pair
+                        hand_strength = 0.32 + ((6185 - score) / (6185 - 3326)) * 0.23
+                    elif rank_class == 7:  # Two Pair
+                        hand_strength = 0.58 + ((3325 - score) / (3325 - 2461)) * 0.12
+                    elif rank_class == 6:  # Three of a Kind
+                        hand_strength = 0.72 + ((2460 - score) / (2460 - 1610)) * 0.10
+                    else:                  # Straight or better
+                        hand_strength = 0.85 + ((1609 - score) / 1609) * 0.15
+
+                decision_factor = hand_strength + random.uniform(-0.04, 0.04)
+                decision_factor = max(0.0, min(1.0, decision_factor))
+
+                if to_call == 0:
+                    is_pure_bluff = random.random() < 0.12
+                    
+                    if (decision_factor > 0.38 or is_pure_bluff) and street_raises[player.name] < 1 and player.chips > BIG_BLIND:
+                        max_random_bet = int(BIG_BLIND * 2.5)
+                        bet_amt = min(random.randint(BIG_BLIND, max_random_bet), player.chips)
+                        player.chips -= bet_amt
+                        player.bet += bet_amt
+                        current_max_bet = player.bet
+                        street_raises[player.name] += 1
+                        
+                        if is_pure_bluff and decision_factor < 0.30:
+                            print(f"{player.name} bets {player.bet} (Looks like a bluff!)")
+                        else:
+                            print(f"{player.name} bets {player.bet}")
+                    else:
+                        print(f"{player.name} checks")
+
+                else:
+                    bet_severity = to_call / max(1, player.chips)
+                    effective_strength = decision_factor - (bet_severity * 0.18)
+                    
+                    is_semi_bluff = random.random() < 0.08
+
+                    if effective_strength < 0.22 and not is_semi_bluff:
+                        player.folded = True
+                        print(f"{player.name} folds")
+                        
+                    elif decision_factor > 0.97 and player.chips > to_call:
+                        player.bet += player.chips
+                        print(f"{player.name} pushes a monster hand ALL-IN for {player.bet}!")
+                        player.chips = 0
+                        if player.bet > current_max_bet:
+                            current_max_bet = player.bet
+
+                    elif (effective_strength > 0.48 or is_semi_bluff) and street_raises[player.name] < 1 and player.chips > (to_call + BIG_BLIND):
+                        max_random_raise = int(BIG_BLIND * 2.5)
+                        raise_amt = min(random.randint(BIG_BLIND, max_random_raise), player.chips - to_call)
+                        total_needed = to_call + raise_amt
+                        player.chips -= total_needed
+                        player.bet += total_needed
+                        current_max_bet = player.bet
+                        street_raises[player.name] += 1
+                        print(f"{player.name} raises to {player.bet}")
+                        
+                    else:
+                        amount = min(to_call, player.chips)
+                        player.chips -= amount
+                        player.bet += amount
+                        print(f"{player.name} calls {amount}" + (" (ALL-IN!)" if player.chips == 0 else ""))
+
+    return current_max_bet
+
+
+# FIX: SIDE POT CALCULATION ENGINE
+def resolve_hand_and_distribute_pots(players, board=None):
+    """
+    Sweeps all pending street bets into the players' total contributions,
+    constructs individual main/side pots dynamically, and awards them 
+    to the valid winners based on hand strength or uncontested folds.
+    """
+    # Sweep any uncollected bets into lifetime hand contributions
+    for p in players:
+        p.total_contributed += p.bet
+        p.bet = 0
+
+    # Build side pots based on exact chip commitments
+    contributions = {p: p.total_contributed for p in players if p.total_contributed > 0}
+    pots = []
+
+    while contributions:
+        min_contrib = min(contributions.values())
+        pot_amount = 0
+        eligible_players = []
+
+        for p in list(contributions.keys()):
+            pot_amount += min_contrib
+            contributions[p] -= min_contrib
+            
+            if not p.folded:
+                eligible_players.append(p)
+                
+            if contributions[p] == 0:
+                del contributions[p]
+
+        if pot_amount > 0:
+            pots.append({"amount": pot_amount, "eligible": eligible_players})
+
+    # Distribute the built pots
+    evaluator = Evaluator()
+    print("\n==============================")
+    print("POT DISTRIBUTION")
+    print("==============================")
+
+    if board and len(board) >= 3:
+        # Show down cards context if evaluating complex showdowns
+        print("SHOWDOWN RESULTS:")
+        for p in players:
+            if not p.folded:
+                score = evaluator.evaluate(board, p.cards)
+                class_str = evaluator.class_to_string(evaluator.get_rank_class(score))
+                print(f" - {p.name}: {show_cards(p.cards)} ({class_str})")
+        print("------------------------------")
+
+    for idx, pot in enumerate(pots):
+        pot_amt = pot["amount"]
+        eligible = pot["eligible"]
+
+        if not eligible:
+            continue
+
+        if len(eligible) == 1:
+            # Pot is completely uncontested (e.g. everyone else folded)
+            winner = eligible[0]
+            winner.chips += pot_amt
+            print(f"{winner.name} wins Pot #{idx+1} of {pot_amt} chips uncontested.")
+        else:
+            # Multiple players qualify for this side pot tier; run standard showdown evaluation
+            scores = []
+            for p in eligible:
+                score = evaluator.evaluate(board, p.cards)
+                scores.append((score, p))
+
+            scores.sort(key=lambda x: x[0])
+            winning_score = scores[0][0]
+            winners = [p for score, p in scores if score == winning_score]
+
+            share = pot_amt // len(winners)
+            remainder = pot_amt % len(winners)
+
+            for w_idx, winner in enumerate(winners):
+                winner.chips += share
+                if w_idx == 0:
+                    winner.chips += remainder
+
+            p_class = evaluator.get_rank_class(winning_score)
+            class_str = evaluator.class_to_string(p_class)
+
+            if len(winners) > 1:
+                print(f"CHOP POT! {', '.join([w.name for w in winners])} split Pot #{idx+1} of {pot_amt} chips with {class_str} ({share} each).")
+            else:
+                print(f"{winners[0].name} wins Pot #{idx+1} of {pot_amt} chips with {class_str}.")
+
+
+def play_hand(players, dealer_idx):
+    deck = Deck()
+    for p in players:
+        p.reset()
+
+    n = len(players)
+
+    if n == 2:
+        sb_idx = dealer_idx
+        bb_idx = (dealer_idx + 1) % n
+    else:
+        sb_idx = (dealer_idx + 1) % n
+        bb_idx = (dealer_idx + 2) % n
+
+    for _ in range(2):
+        for p in players:
+            p.cards.append(deck.draw(1)[0])
+
+    print("\n==============================")
+    print(f"TABLE STATE: Dealer={players[dealer_idx].name} | SB={players[sb_idx].name} | BB={players[bb_idx].name}")
+    print(f"Your cards: {show_cards(players[0].cards) if not players[0].folded else 'Folded'}")
+    print("==============================")
+
+    # Post Blinds
+    sb_p, bb_p = players[sb_idx], players[bb_idx]
+    sb_posted = min(SMALL_BLIND, sb_p.chips)
+    sb_p.chips -= sb_posted
+    sb_p.bet = sb_posted
+    print(f"{sb_p.name} posts Small Blind: {sb_posted}")
+
+    bb_posted = min(BIG_BLIND, bb_p.chips)
+    bb_p.chips -= bb_posted
+    bb_p.bet = bb_posted
+    print(f"{bb_p.name} posts Big Blind: {bb_posted}")
+
+    def clean_street_and_check_winner():
+        for p in players:
+            p.total_contributed += p.bet
+            p.bet = 0
+        return [p for p in players if not p.folded]
+
+    # --- Pre-flop ---
+    print("\n--- PRE-FLOP ---")
+    preflop_order = [players[(bb_idx + 1 + i) % n] for i in range(n)]
+    betting_round(preflop_order, BIG_BLIND, board=None)
+    active = clean_street_and_check_winner()
+    
+    if len(active) == 1:
+        resolve_hand_and_distribute_pots(players, board=None)
+        return
+
+    def run_postflop_street(street_name, card_count, board_cards):
+        if card_count > 0:
+            board_cards.extend(deck.draw(card_count))
+        
+        print(f"\n--- {street_name} --- \nBoard: {show_cards(board_cards)} | Total Pot Size: {sum(p.total_contributed for p in players)}")
+        postflop_order = [players[(dealer_idx + 1 + i) % n] for i in range(n)]
+        betting_round(postflop_order, 0, board_cards)
+        return clean_street_and_check_winner()
+
+    # --- Flop ---
+    board = []
+    active = run_postflop_street("FLOP", 3, board)
+    if len(active) == 1:
+        resolve_hand_and_distribute_pots(players, board)
+        return
+
+    # --- Turn ---
+    active = run_postflop_street("TURN", 1, board)
+    if len(active) == 1:
+        resolve_hand_and_distribute_pots(players, board)
+        return
+
+    # --- River ---
+    active = run_postflop_street("RIVER", 1, board)
+    resolve_hand_and_distribute_pots(players, board)
+
+
+def main():
+    try:
+        num_ai = int(input("Number of AI opponents (1-8): ") or 3)
+        num_ai = max(1, min(8, num_ai))
+    except ValueError:
+        num_ai = 3
+
+    players = [Player("You", STARTING_CHIPS, True)]
+    for i in range(num_ai):
+        players.append(Player(f"AI_{i+1}", STARTING_CHIPS))
+
+    dealer_player = players[0]
+
+    while True:
+        active_game_players = [p for p in players if p.chips > 0]
+
+        if len(active_game_players) <= 1:
+            print(f"\n{active_game_players[0].name} has conquered the table and wins the game!")
+            break
+
+        if dealer_player not in active_game_players:
+            idx = players.index(dealer_player)
+            while True:
+                idx = (idx + 1) % len(players)
+                if players[idx].chips > 0:
+                    dealer_player = players[idx]
+                    break
+
+        dealer_idx = active_game_players.index(dealer_player)
+
+        play_hand(active_game_players, dealer_idx)
+
+        active_game_players = [p for p in players if p.chips > 0]
+        if len(active_game_players) <= 1:
+            continue
+
+        print("\n--- Current Chip Counts ---")
+        for p in active_game_players:
+            print(f"{p.name}: {p.chips}")
+
+        if dealer_player in active_game_players:
+            d_idx = active_game_players.index(dealer_player)
+            dealer_player = active_game_players[(d_idx + 1) % len(active_game_players)]
+        else:
+            idx = players.index(dealer_player)
+            while True:
+                idx = (idx + 1) % len(players)
+                if players[idx].chips > 0:
+                    dealer_player = players[idx]
+                    break
+
+        again = input("\nPress Enter for next hand or 'q' to quit: ")
+        if again.lower() == "q":
+            break
+
+
+if __name__ == "__main__":
+    main()
+    

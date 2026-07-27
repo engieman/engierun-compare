@@ -1,0 +1,107 @@
+import random
+
+# Game Setup
+suits = ['♠', '♥', '♦', '♣']
+ranks = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A']
+values = {
+    '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9, '10': 10,
+    'J': 10, 'Q': 10, 'K': 10, 'A': 11
+}
+
+def create_deck():
+    """Creates and shuffles a standard 52-card deck."""
+    deck = [{'rank': rank, 'suit': suit} for rank in ranks for suit in suits]
+    random.shuffle(deck)
+    return deck
+
+def calculate_hand(hand):
+    """Calculates total value of a hand, adjusting Aces if necessary."""
+    total = sum(values[card['rank']] for card in hand)
+    # Count Aces
+    aces = sum(1 for card in hand if card['rank'] == 'A')
+    
+    # Adjust Aces from 11 to 1 if player is busting
+    while total > 21 and aces:
+        total -= 10
+        aces -= 1
+        
+    return total
+
+def display_hand(hand, hide_first=False):
+    """Formats and prints the cards in a hand."""
+    if hide_first:
+        return f"[Hidden Card], {hand[1]['rank']}{hand[1]['suit']}"
+    return ", ".join(f"{card['rank']}{card['suit']}" for card in hand)
+
+def play_blackjack():
+    print("=" * 40)
+    print("       WELCOME TO BLACKJACK       ")
+    print("=" * 40)
+    
+    deck = create_deck()
+    
+    # Deal initial cards
+    player_hand = [deck.pop(), deck.pop()]
+    dealer_hand = [deck.pop(), deck.pop()]
+    
+    player_turn = True
+    
+    # --- Player's Turn ---
+    while player_turn:
+        player_score = calculate_hand(player_hand)
+        dealer_score = calculate_hand(dealer_hand)
+        
+        print(f"\nDealer's Hand: {display_hand(dealer_hand, hide_first=True)}")
+        print(f"Your Hand:     {display_hand(player_hand)} (Total: {player_score})")
+        
+        # Check for immediate natural blackjack or bust
+        if player_score == 21:
+            print("\nBlackjack! You hit 21!")
+            break
+        elif player_score > 21:
+            print("\nBust! You went over 21.")
+            return
+            
+        choice = input("\nWould you like to [H]it or [S]tand? ").strip().lower()
+        
+        if choice in ['h', 'hit']:
+            player_hand.append(deck.pop())
+        elif choice in ['s', 'stand']:
+            player_turn = False
+        else:
+            print("Invalid input. Please enter 'H' or 'S'.")
+
+    # --- Dealer's Turn ---
+    player_score = calculate_hand(player_hand)
+    if player_score <= 21:
+        print("\n" + "-" * 30)
+        print("Dealer's turn...")
+        print("-" * 30)
+        
+        while calculate_hand(dealer_hand) < 17:
+            print(f"Dealer hits: {display_hand(dealer_hand)} (Total: {calculate_hand(dealer_hand)})")
+            dealer_hand.append(deck.pop())
+            
+        dealer_score = calculate_hand(dealer_hand)
+        print(f"Dealer's Final Hand: {display_hand(dealer_hand)} (Total: {dealer_score})")
+        
+        # --- Determine the Winner ---
+        print("\n" + "=" * 40)
+        if dealer_score > 21:
+            print("Dealer busts! You win! 🎉")
+        elif player_score > dealer_score:
+            print(f"You win with {player_score} vs Dealer's {dealer_score}! 🏆")
+        elif player_score < dealer_score:
+            print(f"Dealer wins with {dealer_score} vs Your {player_score}. 😔")
+        else:
+            print(f"It's a tie (Push) at {player_score}!")
+        print("=" * 40)
+
+if __name__ == "__main__":
+    while True:
+        play_blackjack()
+        play_again = input("\nDo you want to play another round? (y/n): ").strip().lower()
+        if play_again != 'y':
+            print("\nThanks for playing! Goodbye.")
+            break
+        

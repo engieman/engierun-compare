@@ -1,0 +1,164 @@
+import random
+import os
+
+class Minesweeper:
+    def __init__(self, size=8, mines=10):
+        self.size = size
+        self.num_mines = mines
+        # 'M' for mine, 0-8 for neighbor counts
+        self.board = [[0 for _ in range(size)] for _ in range(size)]
+        # True if revealed, False if hidden, 'F' if flagged
+        self.visible = [[False for _ in range(size)] for _ in range(size)]
+        self.game_over = False
+        self.won = False
+        
+        self._place_mines()
+        self._calculate_neighbors()
+
+    def _place_mines(self):
+        """Randomly places mines on the board."""
+        mines_placed = 0
+        while mines_placed < self.num_mines:
+            r = random.randint(0, self.size - 1)
+            c = random.randint(0, self.size - 1)
+            if self.board[r][c] != 'M':
+                self.board[r][c] = 'M'
+                mines_placed += 1
+
+    def _calculate_neighbors(self):
+        """Calculates the number of neighboring mines for each cell."""
+        for r in range(self.size):
+            for c in range(self.size):
+                if self.board[r][c] == 'M':
+                    continue
+                
+                # Check all 8 surrounding cells
+                count = 0
+                for dr in [-1, 0, 1]:
+                    for dc in [-1, 0, 1]:
+                        nr, nc = r + dr, c + dc
+                        if 0 <= nr < self.size and 0 <= nc < self.size:
+                            if self.board[nr][nc] == 'M':
+                                count += 1
+                self.board[r][c] = count
+
+    def print_board(self):
+        """Prints the board with perfectly aligned top and left numbers."""
+        # Top column headers with extra spacing for clarity
+        header = "    " + "  ".join(str(i) for i in range(self.size))
+        print(header)
+        
+        # Border separating headers from the grid
+        print("  +" + "---" * self.size)
+        
+        for r in range(self.size):
+            row_str = f"{r} | "
+            for c in range(self.size):
+                if self.visible[r][c] == 'F':
+                    val = "F"
+                elif not self.visible[r][c]:
+                    val = "."
+                elif self.board[r][c] == 'M':
+                    val = "*"
+                elif self.board[r][c] == 0:
+                    val = " "  # Clean blank space for zero-mine zones
+                else:
+                    val = str(self.board[r][c])
+                
+                row_str += f"{val}  "
+            print(row_str.rstrip())
+
+    def reveal(self, r, c):
+        """Reveals a cell. If it's 0, recursively reveals neighbors."""
+        if not (0 <= r < self.size and 0 <= c < self.size) or self.visible[r][c] is True:
+            return
+
+        self.visible[r][c] = True
+
+        if self.board[r][c] == 'M':
+            self.game_over = True
+            return
+
+        # Cascade reveal for empty spaces
+        if self.board[r][c] == 0:
+            for dr in [-1, 0, 1]:
+                for dc in [-1, 0, 1]:
+                    self.reveal(r + dr, c + dc)
+
+    def toggle_flag(self, r, c):
+        """Flags or unflags a cell."""
+        if not (0 <= r < self.size and 0 <= c < self.size):
+            return
+        if self.visible[r][c] is True:
+            print("Cannot flag a revealed cell!")
+            return
+            
+        if self.visible[r][c] == 'F':
+            self.visible[r][c] = False
+        else:
+            self.visible[r][c] = 'F'
+
+    def check_win(self):
+        """Checks if all non-mine cells have been revealed."""
+        for r in range(self.size):
+            for c in range(self.size):
+                if self.board[r][c] != 'M' and self.visible[r][c] is not True:
+                    return False
+        self.won = True
+        return True
+
+    def reveal_all(self):
+        """Reveals the whole board when the game ends."""
+        self.visible = [[True for _ in range(self.size)] for _ in range(self.size)]
+
+
+def main():
+    game = Minesweeper(size=8, mines=10)
+    
+    while not game.game_over and not game.won:
+        os.system('cls' if os.name == 'nt' else 'clear')
+        
+        print("=" * 28)
+        print("        MINESWEEPER        ")
+        print("=" * 28)
+        game.print_board()
+        
+        print("\nCommands: 'r row col' to reveal, 'f row col' to flag. (e.g., r 3 4)")
+        user_input = input("Enter command: ").strip().split()
+        
+        if len(user_input) != 3:
+            input("Invalid format! Press Enter to try again...")
+            continue
+            
+        action, r_str, c_str = user_input
+        if not (r_str.isdigit() and c_str.isdigit()):
+            input("Coordinates must be numbers! Press Enter to try again...")
+            continue
+            
+        r, c = int(r_str), int(c_str)
+        
+        if action.lower() == 'r':
+            game.reveal(r, c)
+        elif action.lower() == 'f':
+            game.toggle_flag(r, c)
+        else:
+            input("Invalid action! Use 'r' or 'f'. Press Enter to try again...")
+            continue
+            
+        game.check_win()
+
+    # End game presentation
+    os.system('cls' if os.name == 'nt' else 'clear')
+    game.reveal_all()
+    print("=" * 28)
+    print("         GAME OVER         ")
+    print("=" * 28)
+    game.print_board()
+    
+    if game.won:
+        print("\n🎉 Congratulations! You cleared the minefield!")
+    else:
+        print("\n💥 BOOM! You stepped on a mine. Game over.")
+
+if __name__ == "__main__":
+    main()
